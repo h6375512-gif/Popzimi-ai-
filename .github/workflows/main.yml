@@ -1,0 +1,80 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Prepare project
+        run: |
+          mkdir -p www
+          cp *.html www/index.html
+          cat > package.json <<'EOF'
+          {
+            "name": "popzimi-ai",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^7.4.0",
+              "@capacitor/cli": "^7.4.0",
+              "@capacitor/core": "^7.4.0"
+            },
+            "devDependencies": {
+              "@capacitor/assets": "^3.0.5",
+              "sharp": "^0.34.0"
+            }
+          }
+          EOF
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.popzimi.ai",
+            "appName": "popzimi ai",
+            "webDir": "www",
+            "backgroundColor": "#0d0618",
+            "android": { "adjustMarginsForEdgeToEdge": "force" },
+            "plugins": { "CapacitorHttp": { "enabled": true } }
+          }
+          EOF
+          cat > make-icons.js <<'EOF'
+          const sharp = require('sharp'), fs = require('fs');
+          fs.mkdirSync('assets', { recursive: true });
+          const defs = '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4c1d95"/><stop offset="1" stop-color="#0d0618"/></linearGradient><radialGradient id="o" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#e0b8ff"/><stop offset=".6" stop-color="#7c3aed"/><stop offset="1" stop-color="#2e0a5e"/></radialGradient><linearGradient id="r" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d946ef"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>';
+          const orb = '<circle cx="512" cy="512" r="250" fill="url(#o)" stroke="url(#r)" stroke-width="44"/>';
+          const bg = '<rect width="1024" height="1024" fill="url(#g)"/>';
+          const wrap = b => '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">' + defs + b + '</svg>';
+          const out = { 'icon-only': bg + orb, 'icon-foreground': orb, 'icon-background': bg };
+          Promise.all(Object.keys(out).map(n => sharp(Buffer.from(wrap(out[n]))).png().toFile('assets/' + n + '.png')));
+          EOF
+      - name: Build
+        run: |
+          npm install
+          node make-icons.js
+          npx cap add android
+          npx capacitor-assets generate --android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cd ..
+          cp android/app/build/outputs/apk/debug/app-debug.apk popzimi-ai.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: popzimi-ai-apk
+          path: popzimi-ai.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: popzimi ai v${{ github.run_number }}
+          files: popzimi-ai.apk
